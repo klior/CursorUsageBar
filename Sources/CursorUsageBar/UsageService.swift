@@ -22,9 +22,10 @@ enum UsageServiceError: LocalizedError {
 }
 
 struct UsageService {
-    private let endpoint = URL(string: "https://cursor.com/api/dashboard/get-filtered-usage-events")!
+    private let eventsEndpoint = URL(string: "https://cursor.com/api/dashboard/get-filtered-usage-events")!
+    private let teamsEndpoint = URL(string: "https://cursor.com/api/dashboard/teams")!
     private let pageSize = 100
-    private let maxPages = 25
+    private let maxPages = 100
 
     /// Dedicated session with no cookie storage, so server responses can't inject cookies
     /// that override the manual `WorkosCursorSessionToken` header.
@@ -37,13 +38,13 @@ struct UsageService {
     }()
 
     func validateToken(_ sessionToken: String) async -> Bool {
-        let (todayStart, todayEnd) = Calendar.current.epochRangeForToday()
+        let (todayStart, todayEnd) = Calendar.utc.epochRangeForToday()
         do {
             _ = try await fetchPage(
                 startMs: todayStart,
                 endMs: todayEnd,
                 page: 1,
-                pageSizeOverride: 1,
+                teamId: nil,
                 token: sessionToken
             )
             return true
@@ -53,30 +54,44 @@ struct UsageService {
     }
 
     func fetchUsage(sessionToken: String) async throws -> DashboardUsage {
-        let calendar = Calendar.current
         let now = Date()
+        let utc = Calendar.utc
+        let teamId = await fetchTeamId(token: sessionToken)
 
-        let (todayStart, todayEnd) = calendar.epochRangeForToday(now: now)
-        let (mtdStart, mtdEnd) = calendar.epochRangeForMTD(now: now)
+        let (todayStart, todayEnd) = utc.epochRangeForToday(now: now)
+        let (mtdStart, mtdEnd) = utc.epochRangeForMTD(now: now)
 
-        async let todayBucket = fetchBucket(startMs: todayStart, endMs: todayEnd, token: sessionToken)
-        async let mtdBucket = fetchBucket(startMs: mtdStart, endMs: mtdEnd, token: sessionToken)
+        async let todayResult = fetchBucket(startMs: todayStart, endMs: todayEnd, teamId: teamId, token: sessionToken)
+        async let mtdResult = fetchBucket(startMs: mtdStart, endMs: mtdEnd, teamId: teamId, token: sessionToken)
 
         let formatter = DateFormatter()
+        formatter.timeZone = TimeZone(identifier: "UTC")
         formatter.dateFormat = "MMM"
         let monthLabel = formatter.string(from: now)
 
-        return try await DashboardUsage(
-            today: todayBucket,
-            mtd: mtdBucket,
+        let (today, todayIncomplete) = try await todayResult
+        let (mtd, mtdIncomplete) = try await mtdResult
+
+        return DashboardUsage(
+            today: today,
+            mtd: mtd,
             monthLabel: monthLabel,
-            lastUpdated: now
+            lastUpdated: now,
+            isIncomplete: todayIncomplete || mtdIncomplete
         )
     }
 
-    private func fetchBucket(startMs: Int64, endMs: Int64, token: String) async throws -> UsageBucket {
-        var totalCost = 0.0
-        var totalTokens = 0
+    /// Pages until every event in the range is loaded. A short page or a repeated page stops the loop.
+    private func fetchBucket(
+        startMs: Int64,
+        endMs: Int64,
+        teamId: Int?,
+        token: String
+    ) async throws -> (UsageBucket, Bool) {
+        var costCents = 0.0
+        var tokens = 0
+        var seenIds = Set<String>()
+        var collected = 0
         var totalCount = 0
         var page = 1
 
@@ -85,80 +100,88 @@ struct UsageService {
                 startMs: startMs,
                 endMs: endMs,
                 page: page,
+                teamId: teamId,
                 token: token
             )
+            if page == 1 {
+                totalCount = response.totalUsageEventsCount ?? 0
+            }
 
             let events = response.usageEventsDisplay ?? []
-            if page == 1 {
-                totalCount = response.totalUsageEventsCount ?? events.count
-            }
+            if events.isEmpty { break }
 
+            var newEvents = 0
             for event in events {
-                totalCost += event.resolvedCostUSD
-                totalTokens += event.resolvedTotalTokens
+                if let id = event.usageEventId {
+                    if seenIds.contains(id) { continue }
+                    seenIds.insert(id)
+                }
+                newEvents += 1
+                costCents += event.chargedCents
+                tokens += event.tokenUsage?.total ?? 0
             }
 
-            if events.count < pageSize || (page * pageSize) >= totalCount {
-                break
-            }
+            collected += newEvents
+            if newEvents == 0 { break }
+            if (totalCount > 0 && collected >= totalCount) || events.count < pageSize { break }
             page += 1
         }
 
-        return UsageBucket(
-            costUSD: totalCost,
-            eventCount: totalCount,
-            totalTokens: totalTokens
+        let incomplete = totalCount > 0 && collected < totalCount
+        let bucket = UsageBucket(
+            costUSD: costCents / 100.0,
+            eventCount: collected,
+            totalTokens: tokens
         )
+        return (bucket, incomplete)
+    }
+
+    private func fetchTeamId(token: String) async -> Int? {
+        var request = URLRequest(url: teamsEndpoint)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.httpBody = Data("{}".utf8)
+        applyHeaders(&request, token: token)
+
+        guard let (data, response) = try? await Self.session.data(for: request),
+              (try? validateHTTP(data: data, response: response)) != nil,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let teams = json["teams"] as? [[String: Any]] else {
+            return nil
+        }
+        for team in teams {
+            if let id = team["id"] as? Int { return id }
+            if let id = team["id"] as? Double { return Int(id) }
+            if let id = team["id"] as? String, let value = Int(id) { return value }
+        }
+        return nil
     }
 
     private func fetchPage(
         startMs: Int64,
         endMs: Int64,
         page: Int,
-        pageSizeOverride: Int? = nil,
+        teamId: Int?,
         token: String
     ) async throws -> FilteredUsageEventsResponse {
-        var request = URLRequest(url: endpoint)
+        var request = URLRequest(url: eventsEndpoint)
         request.httpMethod = "POST"
-        request.timeoutInterval = 20
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("https://cursor.com", forHTTPHeaderField: "Origin")
-        request.setValue("https://cursor.com/dashboard?tab=usage", forHTTPHeaderField: "Referer")
-        request.setValue(SignInWindowController.safariUserAgent, forHTTPHeaderField: "User-Agent")
-        request.httpShouldHandleCookies = false
-        let cookie = SessionCookie.dashboardValue(from: token) ?? token
-        request.setValue("WorkosCursorSessionToken=\(cookie)", forHTTPHeaderField: "Cookie")
+        request.timeoutInterval = 30
+        applyHeaders(&request, token: token)
 
-        let payload: [String: Any] = [
-            "teamId": 0,
-            "startDate": startMs,
-            "endDate": endMs,
+        var payload: [String: Any] = [
+            "startDate": String(startMs),
+            "endDate": String(endMs),
             "page": page,
-            "pageSize": pageSizeOverride ?? pageSize
+            "pageSize": pageSize
         ]
+        if let teamId {
+            payload["teamId"] = teamId
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         let (data, response) = try await Self.session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw UsageServiceError.httpError(-1, "Invalid server response")
-        }
-
-        if http.statusCode == 401 || http.statusCode == 403 {
-            throw UsageServiceError.unauthorized("HTTP \(http.statusCode)")
-        }
-
-        guard (200...299).contains(http.statusCode) else {
-            let body = String(data: data, encoding: .utf8) ?? ""
-            throw UsageServiceError.httpError(http.statusCode, body)
-        }
-
-        let contentType = http.value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
-        let trimmedPrefix = String(data: data.prefix(64), encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if contentType.contains("text/html") || trimmedPrefix.hasPrefix("<") {
-            throw UsageServiceError.unauthorized("HTTP \(http.statusCode), HTML response")
-        }
+        try validateHTTP(data: data, response: response)
 
         do {
             return try JSONDecoder().decode(FilteredUsageEventsResponse.self, from: data)
@@ -167,26 +190,64 @@ struct UsageService {
             throw UsageServiceError.decodingError("\(error) | body: \(preview)")
         }
     }
+
+    private func applyHeaders(_ request: inout URLRequest, token: String) {
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("https://cursor.com", forHTTPHeaderField: "Origin")
+        request.setValue("https://cursor.com/dashboard?tab=usage", forHTTPHeaderField: "Referer")
+        request.setValue(SignInWindowController.safariUserAgent, forHTTPHeaderField: "User-Agent")
+        request.httpShouldHandleCookies = false
+        let cookie = SessionCookie.dashboardValue(from: token) ?? token
+        request.setValue("WorkosCursorSessionToken=\(cookie)", forHTTPHeaderField: "Cookie")
+    }
+
+    private func validateHTTP(data: Data, response: URLResponse) throws {
+        guard let http = response as? HTTPURLResponse else {
+            throw UsageServiceError.httpError(-1, "Invalid server response")
+        }
+        if http.statusCode == 401 || http.statusCode == 403 {
+            throw UsageServiceError.unauthorized("HTTP \(http.statusCode)")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw UsageServiceError.httpError(http.statusCode, body)
+        }
+        let contentType = http.value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
+        let trimmedPrefix = String(data: data.prefix(64), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if contentType.contains("text/html") || trimmedPrefix.hasPrefix("<") {
+            throw UsageServiceError.unauthorized("HTTP \(http.statusCode), HTML response")
+        }
+    }
 }
 
-// MARK: - Calendar Helpers
+// MARK: - UTC Calendar Helpers (matches Cursor web dashboard UTC date range)
 
 extension Calendar {
+    static var utc: Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        return cal
+    }
+
     func epochRangeForToday(now: Date = Date()) -> (Int64, Int64) {
         let start = startOfDay(for: now)
+        let end = start.addingTimeInterval(86_400) - 0.001
         return (
             Int64(start.timeIntervalSince1970 * 1000),
-            Int64(now.timeIntervalSince1970 * 1000)
+            Int64(end.timeIntervalSince1970 * 1000)
         )
     }
 
-    /// Month-to-date: 1st day of the current month at 00:00:00 local time through `now` (inclusive of today).
+    /// Month-to-date: 1st of the month 00:00:00 UTC through the end of today UTC.
     func epochRangeForMTD(now: Date = Date()) -> (Int64, Int64) {
         let comps = dateComponents([.year, .month], from: now)
         let start = date(from: comps) ?? startOfDay(for: now)
+        let end = startOfDay(for: now).addingTimeInterval(86_400) - 0.001
         return (
             Int64(start.timeIntervalSince1970 * 1000),
-            Int64(now.timeIntervalSince1970 * 1000)
+            Int64(end.timeIntervalSince1970 * 1000)
         )
     }
 }

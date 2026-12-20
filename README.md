@@ -18,11 +18,11 @@ A small macOS menu bar app that shows your Cursor usage at a glance.
 
 ## Data Source
 
-Usage comes from the Cursor web dashboard endpoint:
+Usage comes from the same request the Cursor usage page makes:
 
 `POST https://cursor.com/api/dashboard/get-filtered-usage-events`
 
-It is called with a `startDate` and `endDate` (epoch milliseconds) and is paginated. This endpoint is not an official public API, so it may change.
+Today is midnight to 23:59:59.999 UTC. MTD is the 1st of the month through the end of today, UTC. The request includes your team id. The app loads every page (100 events at a time, up to 100 pages) and sums each event's billed `chargedCents`. If a page repeats or comes back short, it stops. If the server reports more events than were loaded, the popover says the total is incomplete. This endpoint is not an official public API, so it may change.
 
 ## Setup
 

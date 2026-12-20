@@ -11,9 +11,8 @@ struct DashboardUsage: Equatable {
     let mtd: UsageBucket
     let monthLabel: String
     let lastUpdated: Date
+    let isIncomplete: Bool
 }
-
-// MARK: - API Response Models
 
 struct FilteredUsageEventsResponse: Decodable {
     let totalUsageEventsCount: Int?
@@ -32,88 +31,47 @@ struct FilteredUsageEventsResponse: Decodable {
 }
 
 struct UsageEventDisplay: Decodable {
-    let timestamp: String?
-    let model: String?
-    let kind: String?
-    let requestsCosts: Double?
-    let usageBasedCosts: String?
-    let chargedCents: Double?
-    let tokenUsage: TokenUsage?
+    let usageEventId: String?
+    let chargedCents: Double
+    let tokenUsage: EventTokenUsage?
 
     private enum CodingKeys: String, CodingKey {
-        case timestamp
-        case model
-        case kind
-        case requestsCosts
-        case usageBasedCosts
+        case usageEventId
         case chargedCents
         case tokenUsage
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.timestamp = container.decodeFlexibleString(forKey: .timestamp)
-        self.model = container.decodeFlexibleString(forKey: .model)
-        self.kind = container.decodeFlexibleString(forKey: .kind)
-        self.requestsCosts = container.decodeFlexibleDouble(forKey: .requestsCosts)
-        self.usageBasedCosts = container.decodeFlexibleString(forKey: .usageBasedCosts)
-        self.chargedCents = container.decodeFlexibleDouble(forKey: .chargedCents)
-        self.tokenUsage = try? container.decodeIfPresent(TokenUsage.self, forKey: .tokenUsage)
-    }
-
-    var resolvedCostUSD: Double {
-        if let cents = tokenUsage?.totalCents, cents > 0 {
-            return cents / 100.0
-        }
-        if let cents = chargedCents, cents > 0 {
-            return cents / 100.0
-        }
-        if let usageBased = usageBasedCosts {
-            let cleaned = usageBased
-                .replacingOccurrences(of: "$", with: "")
-                .replacingOccurrences(of: ",", with: "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if let value = Double(cleaned), value > 0 {
-                return value
-            }
-        }
-        if let reqCost = requestsCosts, reqCost > 0 {
-            return reqCost
-        }
-        return 0
-    }
-
-    var resolvedTotalTokens: Int {
-        guard let t = tokenUsage else { return 0 }
-        return (t.inputTokens ?? 0)
-            + (t.outputTokens ?? 0)
-            + (t.cacheWriteTokens ?? 0)
-            + (t.cacheReadTokens ?? 0)
+        self.usageEventId = container.decodeFlexibleString(forKey: .usageEventId)
+        self.chargedCents = container.decodeFlexibleDouble(forKey: .chargedCents) ?? 0
+        self.tokenUsage = try? container.decodeIfPresent(EventTokenUsage.self, forKey: .tokenUsage)
     }
 }
 
-struct TokenUsage: Decodable {
-    let inputTokens: Int?
-    let outputTokens: Int?
-    let cacheWriteTokens: Int?
-    let cacheReadTokens: Int?
-    let totalCents: Double?
+struct EventTokenUsage: Decodable {
+    let inputTokens: Int
+    let outputTokens: Int
+    let cacheWriteTokens: Int
+    let cacheReadTokens: Int
 
     private enum CodingKeys: String, CodingKey {
         case inputTokens
         case outputTokens
         case cacheWriteTokens
         case cacheReadTokens
-        case totalCents
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.inputTokens = container.decodeFlexibleInt(forKey: .inputTokens)
-        self.outputTokens = container.decodeFlexibleInt(forKey: .outputTokens)
-        self.cacheWriteTokens = container.decodeFlexibleInt(forKey: .cacheWriteTokens)
-        self.cacheReadTokens = container.decodeFlexibleInt(forKey: .cacheReadTokens)
-        self.totalCents = container.decodeFlexibleDouble(forKey: .totalCents)
+        self.inputTokens = container.decodeFlexibleInt(forKey: .inputTokens) ?? 0
+        self.outputTokens = container.decodeFlexibleInt(forKey: .outputTokens) ?? 0
+        self.cacheWriteTokens = container.decodeFlexibleInt(forKey: .cacheWriteTokens) ?? 0
+        self.cacheReadTokens = container.decodeFlexibleInt(forKey: .cacheReadTokens) ?? 0
+    }
+
+    var total: Int {
+        inputTokens + outputTokens + cacheWriteTokens + cacheReadTokens
     }
 }
 

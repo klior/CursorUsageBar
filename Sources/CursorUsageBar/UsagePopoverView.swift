@@ -112,6 +112,12 @@ struct UsagePopoverView: View {
                     isWarning: vm.isMTDWarning
                 )
             }
+            if usage.isIncomplete {
+                Text("Usage total is incomplete. Not every event could be loaded.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         } else if vm.isLoading {
             HStack {
                 Spacer()
