@@ -9,8 +9,18 @@ enum AppLogger {
     private static let queue = DispatchQueue(label: "com.cursorusagebar.logger", qos: .utility)
     private static let maxFileSizeBytes: UInt64 = 10 * 1024 * 1024 // 10 MB
 
+    private static let logDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss zzz"
+        return formatter
+    }()
+
     private static let rotationDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         return formatter
     }()
@@ -40,11 +50,13 @@ enum AppLogger {
     }
 
     private static func log(level: String, category: String, message: String) {
-        let timestamp = ISO8601DateFormatter().string(from: Date())
+        let now = Date()
         let sanitized = message.replacingOccurrences(of: "\n", with: "\\n")
-        let line = "[\(timestamp)] [\(level)] [\(category)] \(sanitized)\n"
 
         queue.async {
+            logDateFormatter.timeZone = .current
+            let timestamp = logDateFormatter.string(from: now)
+            let line = "[\(timestamp)] [\(level)] [\(category)] \(sanitized)\n"
             writeLine(line)
         }
     }

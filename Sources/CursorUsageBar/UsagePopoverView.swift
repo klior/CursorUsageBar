@@ -819,44 +819,62 @@ private struct InlineColorSwatchButton: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
+    @FocusState private var isFocused: Bool
 
-    private var effectiveHovered: Bool {
-        isInteractive && isHovered
+    private var isHighlighted: Bool {
+        isInteractive && (isHovered || isFocused)
     }
 
     private var ringColor: Color {
+        if isHighlighted {
+            return Color.accentColor
+        }
         if isSelected {
             return colorScheme == .dark ? .white : .black
-        }
-        if effectiveHovered {
-            return Color.accentColor
         }
         return .clear
     }
 
     var body: some View {
-        Circle()
-            .fill(color.swiftUIColor)
-            .frame(width: 14, height: 14)
-            .padding(3)
-            .overlay(
-                Circle()
-                    .strokeBorder(ringColor, lineWidth: isSelected || effectiveHovered ? 1.5 : 0)
-            )
-            .contentShape(Circle())
-            .onTapGesture {
-                guard isInteractive else { return }
-                action()
+        Button {
+            guard isInteractive else { return }
+            action()
+        } label: {
+            Circle()
+                .fill(color.swiftUIColor)
+                .frame(width: 14, height: 14)
+                .padding(3)
+                .overlay(
+                    Circle()
+                        .strokeBorder(ringColor, lineWidth: (isSelected || isHighlighted) ? 1.5 : 0)
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disableSystemFocusRing()
+        .focused($isFocused)
+        .disabled(!isInteractive)
+        .onHover { hovering in
+            isHovered = isInteractive ? hovering : false
+        }
+        .onChange(of: isInteractive) { interactive in
+            if !interactive {
+                isHovered = false
+                isFocused = false
             }
-            .onHover { hovering in
-                isHovered = isInteractive ? hovering : false
-            }
-            .onChange(of: isInteractive) { interactive in
-                if !interactive {
-                    isHovered = false
-                }
-            }
-            .help(helpText)
+        }
+        .help(helpText)
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func disableSystemFocusRing() -> some View {
+        if #available(macOS 14.0, *) {
+            self.focusEffectDisabled()
+        } else {
+            self
+        }
     }
 }
 

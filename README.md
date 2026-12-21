@@ -112,3 +112,7 @@ CursorUsageBar/
     ├── KeychainHelper.swift         # Save/load/delete the session token in Keychain
     └── AppLogger.swift              # File logger with 10 MB timestamped rotation
 ```
+
+## Roadmap
+
+- **Hover preview in minimized menu bar mode**: when the menu bar is minimized (icon only), hovering over the icon shows a custom floating view with the same Today and MTD values displayed in the menu bar when it isn't minimized, including the percentage of the monthly limit and any warning colors. This requires moving the menu bar item from `MenuBarExtra` to `NSStatusItem`.
