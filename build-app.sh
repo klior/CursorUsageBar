@@ -8,7 +8,12 @@ MACOS_DIR="${CONTENTS_DIR}/MacOS"
 
 echo "Building ${APP_NAME} (release)..."
 ARCH="$(uname -m)"
-rm -rf "${APP_BUNDLE}"
+if [ -d "${APP_BUNDLE}" ]; then
+    BACKUP_TIMESTAMP="$(date "+%Y%m%d-%H%M%S")"
+    BACKUP_BUNDLE="${APP_NAME}-${BACKUP_TIMESTAMP}.app"
+    echo "Backing up existing ${APP_BUNDLE} to ${BACKUP_BUNDLE}..."
+    mv "${APP_BUNDLE}" "${BACKUP_BUNDLE}"
+fi
 mkdir -p "${MACOS_DIR}"
 
 swiftc \
@@ -55,6 +60,8 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>CursorUsageBar uses Automation to focus an existing Cursor Dashboard tab in your browser instead of opening duplicate tabs.</string>
 </dict>
 </plist>
 PLIST

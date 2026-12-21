@@ -11,13 +11,20 @@ final class SignInWindowController: NSObject, WKNavigationDelegate, WKUIDelegate
     private var window: NSWindow?
     private var webView: WKWebView?
     private var pollTimer: Timer?
+    private var silentTimeoutTimer: Timer?
     private var onTokenCaptured: ((String) -> Void)?
+    private var silentContinuation: CheckedContinuation<String?, Never>?
+    private var isSilentMode = false
     private var didCapture = false
     private var isValidating = false
     private var rejectedTokens: Set<String> = []
     private let usageService = UsageService()
 
     func present(onTokenCaptured: @escaping (String) -> Void) {
+        if isSilentMode {
+            finishSilentSignIn(token: nil)
+        }
+
         self.onTokenCaptured = onTokenCaptured
 
         if let existing = window {
@@ -35,6 +42,66 @@ final class SignInWindowController: NSObject, WKNavigationDelegate, WKUIDelegate
         removeStaleSessionCookies { [weak self] in
             self?.openWindow()
         }
+    }
+
+    /// Attempts to silently obtain a fresh session token in a hidden WKWebView
+    /// using any existing SSO/IdP cookies, without showing a window.
+    func attemptSilentSignIn(timeout: TimeInterval = 12) async -> String? {
+        guard window == nil else { return nil }
+        if isSilentMode {
+            finishSilentSignIn(token: nil)
+        }
+
+        isSilentMode = true
+        didCapture = false
+        isValidating = false
+        rejectedTokens = []
+
+        return await withCheckedContinuation { continuation in
+            self.silentContinuation = continuation
+            self.removeStaleSessionCookies { [weak self] in
+                guard let self, self.isSilentMode else { return }
+                self.startSilentWebView(timeout: timeout)
+            }
+        }
+    }
+
+    private func startSilentWebView(timeout: TimeInterval) {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+
+        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 520, height: 700), configuration: config)
+        webView.customUserAgent = Self.safariUserAgent
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        self.webView = webView
+
+        if let url = URL(string: "https://cursor.com/dashboard") {
+            webView.load(URLRequest(url: url))
+        }
+
+        startPollingForSessionCookie()
+
+        silentTimeoutTimer?.invalidate()
+        silentTimeoutTimer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.finishSilentSignIn(token: nil)
+            }
+        }
+    }
+
+    private func finishSilentSignIn(token: String?) {
+        silentTimeoutTimer?.invalidate()
+        silentTimeoutTimer = nil
+        pollTimer?.invalidate()
+        pollTimer = nil
+        webView?.stopLoading()
+        webView = nil
+        isSilentMode = false
+
+        let continuation = silentContinuation
+        silentContinuation = nil
+        continuation?.resume(returning: token)
     }
 
     private func openWindow() {
@@ -156,8 +223,12 @@ final class SignInWindowController: NSObject, WKNavigationDelegate, WKUIDelegate
 
             if isValid {
                 didCapture = true
-                close()
-                onTokenCaptured?(token)
+                if isSilentMode {
+                    finishSilentSignIn(token: token)
+                } else {
+                    close()
+                    onTokenCaptured?(token)
+                }
                 return
             }
             rejectedTokens.insert(token)

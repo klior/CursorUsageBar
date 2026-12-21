@@ -1,4 +1,56 @@
+import AppKit
 import Foundation
+import SwiftUI
+
+enum WarningLevel: Int, Comparable {
+    case none = 0
+    case level1 = 1
+    case level2 = 2
+
+    static func < (lhs: WarningLevel, rhs: WarningLevel) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
+}
+
+enum WarningColorOption: String, CaseIterable, Identifiable {
+    case yellow
+    case orange
+    case red
+    case brown
+    case purple
+    case blue
+    case green
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        rawValue.capitalized
+    }
+
+    var swiftUIColor: Color {
+        switch self {
+        case .yellow: return .yellow
+        case .orange: return .orange
+        case .red: return .red
+        case .brown: return .brown
+        case .purple: return .purple
+        case .blue: return .blue
+        case .green: return .green
+        }
+    }
+
+    var nsColor: NSColor {
+        switch self {
+        case .yellow: return .systemYellow
+        case .orange: return .systemOrange
+        case .red: return .systemRed
+        case .brown: return .systemBrown
+        case .purple: return .systemPurple
+        case .blue: return .systemBlue
+        case .green: return .systemGreen
+        }
+    }
+}
 
 struct UsageBucket: Equatable {
     let costUSD: Double
@@ -12,6 +64,37 @@ struct DashboardUsage: Equatable {
     let monthLabel: String
     let lastUpdated: Date
     let isIncomplete: Bool
+    let monthlyLimitUSD: Double?
+}
+
+struct UsageSummaryResponse: Decodable {
+    let individualUsage: IndividualUsageSummary?
+
+    struct IndividualUsageSummary: Decodable {
+        let overall: OverallUsageSummary?
+    }
+
+    struct OverallUsageSummary: Decodable {
+        let enabled: Bool
+        let used: Double?
+        let limit: Double?
+        let remaining: Double?
+
+        private enum CodingKeys: String, CodingKey {
+            case enabled
+            case used
+            case limit
+            case remaining
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.enabled = (try? container.decodeIfPresent(Bool.self, forKey: .enabled)) ?? false
+            self.used = container.decodeFlexibleDouble(forKey: .used)
+            self.limit = container.decodeFlexibleDouble(forKey: .limit)
+            self.remaining = container.decodeFlexibleDouble(forKey: .remaining)
+        }
+    }
 }
 
 struct FilteredUsageEventsResponse: Decodable {
