@@ -437,10 +437,12 @@ final class UsageViewModel: ObservableObject {
         }
     }
 
-    func onPopoverOpen() {
+    func onPopoverOpen(refresh shouldRefresh: Bool = true) {
         isPopoverOpen = true
         activePage = hasToken ? .metrics : .account
-        Task { await refresh() }
+        if shouldRefresh {
+            Task { await refresh() }
+        }
     }
 
     func onPopoverClose() {

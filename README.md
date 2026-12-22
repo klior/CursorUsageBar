@@ -8,6 +8,13 @@ A lightweight menu bar-only macOS app (no Dock icon) that displays your Cursor s
   - Shows a chart icon alongside **Today** and **MTD** (Month-to-Date) spend in `<daily> / <MTD>` format (e.g. `$1.42 / $28.60`).
   - Switches to a loader icon while refreshing or silently signing in with the popover closed.
   - Can be minimized to show only the app/loader icon via **Minimize menu bar (icon only)** in Settings.
+  - The icon keeps the same shape, size, and position in every state; only its color changes.
+- **Hover Preview (Minimized Mode)**
+  - When the menu bar is minimized, resting the pointer on the icon for 250 ms shows a small floating view just below it.
+  - The same 250 ms hover delay controls both the floating view and a background usage refresh. The refresh starts only once the pointer has rested on the icon for the full 250 ms; if you move away sooner, neither the floating view appears nor is a refresh started.
+  - The floating view shows the same values the full menu bar would show, `<daily> / <MTD>`, plus each value's percentage of your monthly limit (e.g. `$7.42 (3.7%) / $112.23 (56.1%)`) in the active warning colors, with an `Updated … ago` line underneath. The refresh that runs in the background does not show a loader in the floating view.
+  - If you click the icon to open the popover during the same hover, the popover does not start a second refresh, because the hover already did. If you click before the 250 ms delay ends, the popover refreshes on open instead.
+  - The floating view hides as soon as the pointer leaves the icon or you click to open the popover. It doesn't appear in full (non-minimized) mode or before usage data has loaded.
 - **Usage Overview**
   - **Today**: spend, percentage of your monthly usage limit (e.g. `$7.42 (3.7%)`), and token count since 00:00 UTC.
   - **MTD**: spend, percentage of your monthly usage limit (e.g. `$110.65 (55.3%)`), and token count from the 1st of the current month through the end of today UTC (matching the Cursor web dashboard).
@@ -50,6 +57,7 @@ If your session expires later, the app tries once to sign in silently. If intera
 ### Options
 
 - **Settings (`⚙`)**: set the auto-refresh interval, toggle **Open at login**, toggle **Minimize menu bar (icon only)**, and configure Daily/MTD warning limits.
+- **Minimized menu bar**: with **Minimize menu bar (icon only)** turned on, only the icon appears in the menu bar. Rest the pointer on the icon to see today's and month-to-date spend in a floating preview without opening the popover. Click the icon to open the full popover as usual.
 - **About (`?`)**: view the app version and build timestamp, click **View log file** to open the latest `error.log`, click **Show in Finder** to browse the logs folder (including rotated logs), or click the copy icon to copy the log file path.
 - **Dashboard tab reuse**: the first time you click **Dashboard**, macOS may prompt for Automation permission to control your browser—click **OK** to allow reusing an existing Cursor Dashboard tab instead of opening duplicates. Each click reloads that tab on `cursor.com/dashboard/usage` so you always see fresh usage data.
 
@@ -102,7 +110,7 @@ CursorUsageBar/
 ├── Package.swift                  # SwiftPM manifest (build-app.sh uses swiftc directly)
 ├── build-app.sh                   # Builds, backs up previous bundle, and packages .app
 └── Sources/CursorUsageBar/
-    ├── CursorUsageBarApp.swift      # App entry point, MenuBarExtra, and menu bar label
+    ├── CursorUsageBarApp.swift      # App entry point, NSStatusItem, NSPopover, and minimized hover preview
     ├── UsagePopoverView.swift       # Popover UI (Usage, Settings, About, Account, footer, tab reuse)
     ├── UsageViewModel.swift         # App state, refresh/silent sign-in flow, formatting
     ├── UsageService.swift           # API client, pagination, UTC date range helpers
@@ -112,7 +120,3 @@ CursorUsageBar/
     ├── KeychainHelper.swift         # Save/load/delete the session token in Keychain
     └── AppLogger.swift              # File logger with 10 MB timestamped rotation
 ```
-
-## Roadmap
-
-- **Hover preview in minimized menu bar mode**: when the menu bar is minimized (icon only), hovering over the icon shows a custom floating view with the same Today and MTD values displayed in the menu bar when it isn't minimized, including the percentage of the monthly limit and any warning colors. This requires moving the menu bar item from `MenuBarExtra` to `NSStatusItem`.

@@ -68,9 +68,6 @@ struct UsagePopoverView: View {
         .padding(16)
         .frame(width: 420)
         .foregroundStyle(primaryTextColor)
-        .onAppear {
-            vm.onPopoverOpen()
-        }
         .onDisappear {
             expandedColorPickerLevel = nil
             vm.onPopoverClose()
